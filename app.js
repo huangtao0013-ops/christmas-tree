@@ -1140,18 +1140,85 @@ els.textAdd.addEventListener("click", () => {
    ============================================================ */
 function hideIntro() { els.intro.classList.add("is-leaving"); }
 
-// 自动把项目根目录里的图片挂到树上（服务器 /api/photos 扫描）。
+// 自动把仓库里的共享照片挂到树上，三种来源按顺序尝试：
+//   1) 本地服务 ./api/photos（serve.ps1 / 原 server.js 扫描根目录图片）
+//   2) 静态清单 ./photos.json（部署在 GitHub Pages 等纯静态环境时使用）
+//   3) GitHub 仓库 photos/ 目录的实时清单（往仓库 photos/ 传图即自动上树）
 // 只加载一次；用 url 去重，避免和用户通过面板上传的同名图重复。
+const SIG_STORE_KEY = "xmas-photo-list-v1";
+const SIG_STORE_TTL = 6 * 60 * 60 * 1000;          // 清单缓存 6 小时，避开 GitHub API 频率限制
+const REPO_PHOTOS_API = "https://api.github.com/repos/huangtao0013-ops/christmas-tree/contents/photos";
+const IMG_RE = /\.(png|jpe?g|gif|webp|avif)$/i;
+
+function readCache() {
+  try {
+    const raw = localStorage.getItem(SIG_STORE_KEY);
+    if (!raw) return null;
+    const v = JSON.parse(raw);
+    if (!v || !Array.isArray(v.list) || !v.ts) return null;
+    if (Date.now() - v.ts > SIG_STORE_TTL) return null;
+    return v.list.length ? v.list : null;
+  } catch (e) { return null; }
+}
+function writeCache(list) {
+  try { localStorage.setItem(SIG_STORE_KEY, JSON.stringify({ ts: Date.now(), list })); } catch (e) { /* 忽略 */ }
+}
+
+async function fetchSharedPhotoList() {
+  // 1) 本地服务
+  try {
+    const r = await fetch("./api/photos", { cache: "no-store" });
+    if (r.ok) {
+      const d = await r.json();
+      const list = (Array.isArray(d.photos) ? d.photos : [])
+        .filter(x => x && x.url)
+        .map(x => ({ url: x.url, name: x.name || "" }));
+      if (list.length) return list;
+    }
+  } catch (e) { /* 无本地服务，继续下一种 */ }
+
+  // 2) 静态清单
+  try {
+    const r = await fetch("./photos.json", { cache: "no-store" });
+    if (r.ok) {
+      const d = await r.json();
+      const raw = Array.isArray(d) ? d : (Array.isArray(d.photos) ? d.photos : []);
+      const list = raw.map(x => {
+        if (typeof x === "string") {
+          return { url: x, name: decodeURIComponent(x.split("/").pop().replace(/\.[^.]+$/, "")) };
+        }
+        return { url: x.url, name: x.name || decodeURIComponent(String(x.url).split("/").pop().replace(/\.[^.]+$/, "")) };
+      }).filter(x => x.url);
+      if (list.length) return list;
+    }
+  } catch (e) { /* 清单缺失，继续下一种 */ }
+
+  // 3) 仓库 photos/ 目录实时清单（往 GitHub 传图即可被所有人看到）
+  try {
+    const r = await fetch(REPO_PHOTOS_API, { cache: "no-store" });
+    if (r.ok) {
+      const d = await r.json();
+      if (Array.isArray(d)) {
+        const list = d
+          .filter(f => f && f.name && f.type === "file" && IMG_RE.test(f.name))
+          .sort((a, b) => a.name.localeCompare(b.name, "zh"))
+          .map(f => ({ url: "./photos/" + encodeURIComponent(f.name), name: f.name.replace(/\.[^.]+$/, "") }));
+        if (list.length) return list;
+      }
+    }
+  } catch (e) { console.warn("仓库照片清单读取失败", e); }
+
+  return [];
+}
+
 let localPhotosLoaded = false;
 async function loadLocalPhotos() {
   if (localPhotosLoaded) return;
   localPhotosLoaded = true;
   try {
-    const res = await fetch("./api/photos");
-    if (!res.ok) return;
-    const data = await res.json();
-    const list = Array.isArray(data.photos) ? data.photos : [];
+    const list = readCache() || await fetchSharedPhotoList();
     if (!list.length) return;
+    writeCache(list);
     const existing = new Set(photos.map(p => p.src));
     let added = 0;
     for (const item of list) {
@@ -1163,7 +1230,7 @@ async function loadLocalPhotos() {
     }
     if (added) setTimeout(() => showToast(`已把 ${added} 张照片挂上树 ✦`, 2600), 500);
   } catch (e) {
-    console.warn("本地照片加载失败", e);
+    console.warn("共享照片加载失败", e);
   }
 }
 
