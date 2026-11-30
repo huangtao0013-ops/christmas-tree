@@ -1,1 +1,6 @@
-{ "photos": [ { "url": "./photos/01-preview.png", "name": "圣诞许愿树" } ] }
+{ "photos": [
+  { "url": "./photos/01-成都.jpg", "name": "成都" },
+  { "url": "./photos/02-福建.JPG", "name": "福建" },
+  { "url": "./photos/03-福州.JPG", "name": "福州" },
+  { "url": "./photos/04-广西.JPG", "name": "广西" }
+] }
