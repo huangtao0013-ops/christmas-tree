@@ -1267,21 +1267,31 @@ function enterExperience(withCamera) {
   showWelcomeOnce();
 }
 
+/** 把 getUserMedia 的失败原因翻译成人话 */
+function cameraErrorText(e) {
+  const name = (e && e.name) || "Error";
+  if (name === "NotAllowedError" || name === "PermissionDeniedError") {
+    return "摄像头权限被拒绝 · 点浏览器地址栏左侧的摄像头图标，改成“允许”后重试";
+  }
+  if (name === "NotFoundError" || name === "DevicesNotFoundError") {
+    return "没有检测到摄像头设备 · 插上摄像头或用手机打开";
+  }
+  if (name === "NotReadableError" || name === "TrackStartError") {
+    return "摄像头被其他程序占用 · 关掉会议软件/相机/录屏后重试";
+  }
+  if (name === "OverconstrainedError") {
+    return "当前摄像头不支持所需分辨率 · 换个浏览器或设备试试";
+  }
+  if (name === "SecurityError") {
+    return "浏览器禁止了摄像头 · 请用 https 地址或 localhost 打开";
+  }
+  return (e && e.message) || name;
+}
+
 async function startCamera() {
   if (stream) { enterExperience(true); startLoop(); return; }
 
-  // 模型未就绪时先等待，而不是静默无响应
-  if (!handLandmarker) {
-    els.startLabel.textContent = "模型加载中…";
-    setStatus("手势模型加载中，请稍候…");
-    const ok = await modelReady;
-    if (!ok || !handLandmarker) {
-      els.startLabel.textContent = "开启摄像头";
-      showToast("手势模型加载失败，请刷新页面重试", 4500);
-      return;
-    }
-  }
-
+  // 关键：先开摄像头，不等待模型下载（首次要下 ~9MB wasm，慢网下可能几十秒）
   els.startLabel.textContent = "正在开启…";
   try {
     stream = await navigator.mediaDevices.getUserMedia({
@@ -1296,12 +1306,31 @@ async function startCamera() {
     lastVideoTime = -1;
     enterExperience(true);
     startLoop();
-    showToast("摄像头已开启 · 试试握拳与张开 ✦", 3600);
+    showToast("摄像头已开启 ✦", 3000);
   } catch (e) {
     console.error(e);
-    showToast("摄像头开启失败：" + (e.message || e.name), 4200);
+    showToast("摄像头开启失败 · " + cameraErrorText(e), 5200);
+    els.startLabel.textContent = "开启摄像头";
+    return;
   }
   els.startLabel.textContent = "开启摄像头";
+
+  // 模型仍在加载时，画面先动起来，识别就绪后自动接管
+  if (!handLandmarker) {
+    setStatus("手势模型加载中…（首次需下载约 9MB，请稍候）");
+    modelReady.then((ok) => {
+      if (ok && handLandmarker) {
+        setStatus("手势识别已就绪 · 试试握拳与张开", "ready");
+        showToast("手势模型已就绪 · 试试握拳与张开 ✦", 3200);
+      } else {
+        setStatus("手势模型加载失败 · 刷新重试，或继续用漫游模式", "error");
+        showToast("手势模型加载失败 · 请刷新页面重试（漫游模式不受影响）", 4600);
+      }
+    });
+  } else {
+    setStatus("手势识别已就绪 · 试试握拳与张开", "ready");
+    showToast("摄像头已开启 · 试试握拳与张开 ✦", 3600);
+  }
 }
 
 els.startCamera.addEventListener("click", startCamera);
